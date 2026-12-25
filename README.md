@@ -1,0 +1,149 @@
+<h1 align="center">SoundsCool</h1>
+
+<p align="center">
+  <em>"Sounds cool, might try it later."</em><br>
+  Turn the Instagram reels you save into Claude Code skills you can actually reuse.
+</p>
+
+<p align="center">
+  <img src="docs/images/hero.png" alt="Someone scrolling in bed at night: sounds cool, might try it later" width="760">
+</p>
+
+---
+
+## What it does
+
+You find a useful reel about UI, architecture, performance or devops. Instead of forgetting it, you share it to a shortcut on your phone. Later, a job on your laptop watches it for you, works out the main idea, and proposes a note for your skills library as a pull request. You review it and merge. Junk (ads, hype, engagement bait) gets discarded with a reason.
+
+```mermaid
+flowchart LR
+    A["📱 Share a reel<br/>iPhone Shortcut"] --> B["GitHub issue<br/>label: pending"]
+    B --> C["💻 soundscool run"]
+    C --> D["yt-dlp · Whisper · keyframes"]
+    D --> E{"Claude:<br/>worth keeping?"}
+    E -- yes --> F["Pull request<br/>skills/ or inbox/"]
+    E -- no --> G["Issue closed<br/>discarded + reason"]
+    F --> H["👀 You review and merge"]
+```
+
+**Costs nothing extra.** Download, transcription and frames run locally. Claude runs through your existing subscription (never the API). The laptop can be off when you share a reel; the queue is just GitHub issues.
+
+## Status
+
+| Piece | State |
+|---|---|
+| Phone capture (iPhone Shortcut → GitHub issue) | ✅ working |
+| Reel → transcript + keyframes → Claude → PR | ✅ working |
+| Queue runner with retries and rate-limit handling | ✅ working |
+| `soundscool` start / stop / status command | ✅ working |
+| Categorized skills library (in your own private repo) | ✅ working |
+| Using the skills inside projects | ⏳ not built yet |
+
+## Quick start
+
+<details>
+<summary><b>One-time setup (macOS)</b></summary>
+
+```bash
+brew install yt-dlp ffmpeg whisper-cpp
+mkdir -p ~/.cache/soundscool/models
+curl -L -o ~/.cache/soundscool/models/ggml-small.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
+claude                  # logged in with your subscription
+
+# Your skills live in a SEPARATE, PRIVATE repo (see "Privacy" below):
+gh repo create <you>/soundscool-library --private
+cp pipeline/config.example.toml pipeline/config.toml   # set library_repo = "<you>/soundscool-library"
+
+gh auth status                            # the active account must own the library repo
+scripts/soundscool install-cli            # puts `soundscool` on your PATH
+python3 pipeline/drain_queue.py --init    # creates the queue labels in the library repo
+```
+
+Phone side: [docs/iphone-shortcut.md](docs/iphone-shortcut.md) (generate the shortcut with `python3 scripts/make_shortcut.py --icloud`).
+
+If Instagram asks for login, set `cookies_browser = "chrome"` (or `safari`, `firefox`) in `pipeline/config.toml`.
+
+</details>
+
+### Everyday use
+
+```bash
+soundscool run       # process the queue once, now
+soundscool start     # run now, then every 30 min, until you stop it
+soundscool stop      # stop the periodic job
+soundscool status    # running? how many reels waiting? last log lines
+soundscool logs      # follow the log
+```
+
+Nothing starts by itself. `start` is not a login item, so it ends at logout or reboot. While it runs it checks every 30 minutes, and an empty queue never calls Claude.
+
+Each processed issue gets a comment: a PR link, the discard reason, or a failure note (3 attempts, then labelled `failed`). If Claude hits your usage limit, the run stops and the rest stay `pending`.
+
+<details>
+<summary><b>Process a single reel by hand</b></summary>
+
+```bash
+# fetch + transcript + frames only (no Claude, no git, no quota)
+python3 pipeline/reel2skill.py --dry-run "https://www.instagram.com/reel/XXXX/"
+
+# full run: opens a PR on branch reel/<id>
+python3 pipeline/reel2skill.py "https://www.instagram.com/reel/XXXX/"
+
+# commit locally on reel/<id>, no push, no PR
+python3 pipeline/reel2skill.py --no-pr "https://www.instagram.com/reel/XXXX/"
+```
+
+Flags: `--force` re-ingest, `--keep-work` keep downloaded material in `~/.cache/soundscool/work/<id>`, `--json` machine-readable output, `--from-dir DIR` reuse prepared material.
+
+</details>
+
+## The skills library
+
+```
+skills/<category>/<skill>/SKILL.md
+skills/<category>/<skill>/references/<topic>.md     # one note per reel
+```
+
+Categories are plain folders (`ui-ux`, `performance`, `devops`, `architecture`, `security`, ...). A skill is a sub-domain inside one, with a trigger-focused description. Adding a note to an existing skill only adds a new file, so parallel PRs don't conflict. Every note records its source URL, author, date and a confidence level, plus a **Caveats** section where Claude flags opinions, shaky claims and promo. Full layout and category list: [docs/library-layout.md](docs/library-layout.md).
+
+## Privacy
+
+Your saved reels are personal, and the notes paraphrase other people's videos. So the **library lives in its own private repo**, never in this one. That repo holds the skills, the inbox, the reel queue (GitHub issues) and the PRs. This repo holds only code.
+
+- The tool will not run without `library_repo` set, and never treats its own folder as the library.
+- It checks that the library repo is private on every run and stops if it is not.
+- `skills/` and `inbox/` are git-ignored here as a last line of defence.
+
+## Disclaimer
+
+Personal-use tooling. Downloading reels may be restricted by Instagram's terms and by creators' rights; you are responsible for how you use it. Don't publish a library built from other people's content.
+
+## Safety
+
+- Claude runs headless with only Read / Write / Edit / Glob / Grep. No shell, no web, and `ANTHROPIC_API_KEY` is stripped so it can never bill the API.
+- Refuses to run if the library repo is public.
+- Reel content is treated as untrusted data. Anything it writes outside the strict `skills/` and `inbox/` layout is reverted and the run fails.
+- Only Instagram URLs are accepted from the queue.
+- The tool works in its own clone of the library, so no checkout of yours is ever touched.
+- It refuses to push if the active `gh` account isn't the library's owner.
+- Nothing reaches `main` without your review of the PR.
+
+## Repo map
+
+```
+pipeline/    reel2skill.py (one reel), drain_queue.py (the queue), prompts/
+scripts/     soundscool (run/start/stop CLI), make_shortcut.py (iPhone shortcut generator)
+docs/        design notes, library layout, phone setup
+tests/       unit tests
+```
+
+## Tests
+
+```bash
+python3 -I -m unittest discover -s tests -v
+```
+
+---
+
+<p align="center"><sub>Built for the reels you'll definitely get to eventually.</sub></p>

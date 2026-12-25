@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+pipeline/config.toml
+.work/
+.DS_Store
+
+# The library (skills, notes) lives in a separate PRIVATE repo. Never commit it here.
+/skills/
+/inbox/

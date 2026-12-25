@@ -1,0 +1,14 @@
+# Copy to pipeline/config.toml (gitignored) and set library_repo.
+#
+# REQUIRED: a PRIVATE GitHub repo of yours that holds the skills, the notes and the
+# reel queue (issues). The tool refuses to run if it is public.
+library_repo = "your-github-user/your-private-library"
+# library_path = "~/.cache/soundscool/checkout"   # local clone of it
+# allow_public_library = false                    # leave false
+# cache_dir = "~/.cache/soundscool"
+# whisper_model = "~/.cache/soundscool/models/ggml-small.bin"
+# cookies_browser = "chrome"   # use if Instagram asks for login: chrome, safari, firefox...
+# max_frames = 6
+# claude_model = ""            # empty = Claude Code default
+# claude_timeout_s = 900
+# base_branch = "main"

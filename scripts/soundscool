@@ -1,0 +1,126 @@
+#!/bin/bash
+# soundscool: process the reel queue (GitHub issues labelled `pending`) on demand.
+#
+#   soundscool run          process the queue once, now, in this terminal
+#   soundscool start        run now, then every 30 min, until `stop` (or logout/reboot)
+#   soundscool stop         stop the periodic job
+#   soundscool status       is it running, how many reels are waiting, last log lines
+#   soundscool logs         follow the log
+#   soundscool install-cli  put `soundscool` on your PATH (~/.local/bin)
+#   soundscool uninstall-cli
+#
+# `start` does NOT survive a reboot or logout: nothing runs unless you start it.
+set -euo pipefail
+
+SELF="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$0")"
+REPO="$(cd "$(dirname "$SELF")/.." && pwd)"
+STATE="$HOME/.cache/soundscool"
+LOG="$STATE/logs/drain.log"
+LABEL="com.soundscool.drain"
+# Deliberately NOT ~/Library/LaunchAgents: that folder is auto-loaded at every login.
+PLIST="$STATE/launchd/$LABEL.plist"
+DOMAIN="gui/$(id -u)"
+PYTHON="${SOUNDSCOOL_PYTHON:-/opt/homebrew/bin/python3}"
+INTERVAL="${SOUNDSCOOL_INTERVAL:-1800}"
+CLI_LINK="$HOME/.local/bin/soundscool"
+
+drain() { "$PYTHON" -I "$REPO/pipeline/drain_queue.py" "$@"; }
+loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
+
+write_plist() {
+  [ -x "$PYTHON" ] || { echo "python not found at $PYTHON (set SOUNDSCOOL_PYTHON)"; exit 1; }
+  mkdir -p "$STATE/launchd" "$STATE/logs"
+  cat > "$PLIST" <<PLISTEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$PYTHON</string>
+    <string>-I</string>
+    <string>$REPO/pipeline/drain_queue.py</string>
+    <string>--log-file</string>
+    <string>$LOG</string>
+    <string>--wait-network</string>
+    <string>4</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>$REPO</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+    <key>USER</key>
+    <string>$(id -un)</string>
+    <key>LOGNAME</key>
+    <string>$(id -un)</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>$INTERVAL</integer>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>$STATE/logs/launchd.err.log</string>
+</dict>
+</plist>
+PLISTEOF
+  plutil -lint "$PLIST" >/dev/null
+}
+
+case "${1:-help}" in
+  run)
+    shift
+    drain --wait-network 2 "$@"
+    ;;
+  start)
+    write_plist
+    launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+    launchctl bootstrap "$DOMAIN" "$PLIST"
+    echo "started: runs now, then every $((INTERVAL / 60)) min while this Mac is awake."
+    echo "stops with 'soundscool stop', or automatically at logout/reboot."
+    ;;
+  stop)
+    if loaded; then
+      launchctl bootout "$DOMAIN/$LABEL"
+      echo "stopped. (A run already in progress is cut off; its reel stays queued.)"
+    else
+      echo "not running"
+    fi
+    rm -f "$PLIST"
+    ;;
+  status)
+    if loaded; then
+      echo "periodic job: RUNNING (every $((INTERVAL / 60)) min)"
+      launchctl print "$DOMAIN/$LABEL" | grep -E "^\s*(runs|last exit code) =" | head -2 | sed 's/^[[:space:]]*/  /' || true
+    else
+      echo "periodic job: stopped"
+    fi
+    echo "queue:"
+    drain --dry-run 2>&1 | sed 's/^/  /'
+    echo "last log lines:"
+    tail -n 8 "$LOG" 2>/dev/null | sed 's/^/  /' || echo "  (no log yet)"
+    ;;
+  logs)
+    mkdir -p "$STATE/logs"; touch "$LOG"
+    exec tail -n 30 -f "$LOG"
+    ;;
+  install-cli)
+    mkdir -p "$(dirname "$CLI_LINK")"
+    ln -sfn "$SELF" "$CLI_LINK"
+    echo "linked $CLI_LINK -> $SELF"
+    case ":$PATH:" in *":$(dirname "$CLI_LINK"):"*) ;; *) echo "note: $(dirname "$CLI_LINK") is not on your PATH";; esac
+    ;;
+  uninstall-cli)
+    rm -f "$CLI_LINK"; echo "removed $CLI_LINK"
+    ;;
+  *)
+    sed -n '2,12p' "$0"
+    ;;
+esac
