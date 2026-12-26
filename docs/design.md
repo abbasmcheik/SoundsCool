@@ -20,7 +20,7 @@ Saved reels are personal data (a reading history), and the notes paraphrase othe
 ## Flow
 
 ```
-phone share -> GitHub issue (label pending)            [always on, free]
+phone share -> GitHub issue (label pending, optional note) [always on, free]
 laptop: soundscool run
   -> yt-dlp (video + caption) -> whisper.cpp transcript + ffmpeg keyframes     [local]
   -> `claude -p` (your subscription) reads the material and files it

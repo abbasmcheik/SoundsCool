@@ -168,5 +168,18 @@ class LibrarySafety(unittest.TestCase):
             r.REPO = old
 
 
+class Prompt(unittest.TestCase):
+    def test_note_is_inserted_and_not_expanded(self):
+        p = r.build_prompt("https://x/1", "ID1", Path("/tmp/w"), "use {{URL}} literally")
+        self.assertIn("<owner-note>\nuse {{URL}} literally\n</owner-note>", p)
+
+    def test_no_note_and_length_cap(self):
+        self.assertIn("<owner-note>\n(none)\n</owner-note>",
+                      r.build_prompt("https://x/1", "ID1", Path("/tmp/w")))
+        p = r.build_prompt("https://x/1", "ID1", Path("/tmp/w"), "z" * 5000)
+        self.assertIn("z" * r.MAX_NOTE + "\n</owner-note>", p)
+        self.assertNotIn("z" * (r.MAX_NOTE + 1), p)
+
+
 if __name__ == "__main__":
     unittest.main()

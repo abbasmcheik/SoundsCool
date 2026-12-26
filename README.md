@@ -13,7 +13,7 @@
 
 ## What it does
 
-You find a useful reel about UI, architecture, performance or devops. Instead of forgetting it, you share it to a shortcut on your phone. Later, a job on your laptop watches it for you, works out the main idea, and proposes a note for your skills library as a pull request. You review it and merge. Junk (ads, hype, engagement bait) gets discarded with a reason.
+You find a useful reel about UI, architecture, performance or devops. Instead of forgetting it, you share it to a shortcut on your phone. Later, a job on your laptop watches it for you, works out the main idea, and proposes a note for your skills library as a pull request. You review it and merge. Junk (ads, hype, engagement bait) gets discarded with a reason. You can attach a short note when sharing ("put this in my future music player folder", "write it as a checklist") and Claude follows it.
 
 ```mermaid
 flowchart LR

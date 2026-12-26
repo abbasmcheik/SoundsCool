@@ -2,7 +2,8 @@
 """Generate the iPhone "Save Reel" Shortcut file (no secrets inside).
 
 The shortcut appears in the share sheet for links. It POSTs a new issue
-(title = the shared link, label `pending`) to the GitHub repo. On import the
+(title = the shared link, body = an optional note you type, label `pending`) to
+the GitHub repo. On import the
 iPhone asks once for your GitHub token; the token never lives in this repo.
 
     python3 scripts/make_shortcut.py [--library OWNER/NAME] [--out DIR] [--icloud]
@@ -43,7 +44,7 @@ def dictionary(items: list[dict]) -> dict:
 
 
 def build(slug: str) -> dict:
-    u_token, u_post, u_number, u_note = (str(uuid.uuid4()).upper() for _ in range(4))
+    u_token, u_ask, u_post, u_number, u_note = (str(uuid.uuid4()).upper() for _ in range(5))
 
     bearer = "Bearer " + OBJ
     headers = dictionary([
@@ -55,6 +56,8 @@ def build(slug: str) -> dict:
     ])
     body = dictionary([
         text_item("title", token_string(OBJ, {"{0, 1}": {"Type": "ExtensionInput"}})),
+        text_item("body", token_string(OBJ, {"{0, 1}": {
+            "OutputUUID": u_ask, "Type": "ActionOutput", "OutputName": "Provided Input"}})),
         {"WFItemType": 2, "WFKey": token_string("labels"),
          "WFValue": {"Value": [{"WFItemType": 0, "WFValue": token_string("pending")}],
                      "WFSerializationType": "WFArrayParameterState"}},
@@ -66,7 +69,16 @@ def build(slug: str) -> dict:
             "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
             "WFWorkflowActionParameters": {"WFTextActionText": "", "UUID": u_token},
         },
-        {   # 1: create the issue
+        {   # 1: optional instructions for Claude; may be left empty
+            "WFWorkflowActionIdentifier": "is.workflow.actions.ask",
+            "WFWorkflowActionParameters": {
+                "WFAskActionPrompt": "Note for Claude (optional)",
+                "WFInputType": "Text",
+                "WFAllowsMultilineText": True,
+                "UUID": u_ask,
+            },
+        },
+        {   # 2: create the issue
             "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
             "WFWorkflowActionParameters": {
                 "WFURL": f"https://api.github.com/repos/{slug}/issues",
@@ -78,7 +90,7 @@ def build(slug: str) -> dict:
                 "UUID": u_post,
             },
         },
-        {   # 2: pull the issue number out of GitHub's reply
+        {   # 3: pull the issue number out of GitHub's reply
             "WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
             "WFWorkflowActionParameters": {
                 "WFDictionaryKey": "number",
@@ -89,7 +101,7 @@ def build(slug: str) -> dict:
                 "UUID": u_number,
             },
         },
-        {   # 3: confirm on screen (empty number = it failed)
+        {   # 4: confirm on screen (empty number = it failed)
             "WFWorkflowActionIdentifier": "is.workflow.actions.notification",
             "WFWorkflowActionParameters": {
                 "WFNotificationActionTitle": "Reel queued",

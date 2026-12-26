@@ -6,7 +6,7 @@
 python3 scripts/make_shortcut.py --icloud   # builds + signs "Save Reel.shortcut", copies it to iCloud Drive/SoundsCool
 ```
 
-On the iPhone: Files app > iCloud Drive > SoundsCool > tap **Save Reel.shortcut** > **Add Shortcut**. It asks once for your GitHub token (step 1 below). Then skip to "Use it". The file itself contains no token.
+On the iPhone: Files app > iCloud Drive > SoundsCool > tap **Save Reel.shortcut** > **Add Shortcut**. It asks once for your GitHub token (step 1 below). Then skip to "Use it". Updating from an older version: copy the token out of the old shortcut (first **Text** action) before you delete it, because GitHub shows a token only once. The file itself contains no token.
 
 If the import fails or the confirmation notification shows an empty number, the manual steps below still work.
 
@@ -35,7 +35,8 @@ New shortcut, name it **Save Reel**. Open its details (the "i" button):
 
 Add these actions:
 
-1. **Get Contents of URL**
+1. **Ask for Input** > Text, prompt `Note for Claude (optional)`
+2. **Get Contents of URL**
    - URL: `https://api.github.com/repos/<owner>/<library-repo>/issues`
    - Expand "Show More":
      - Method: **POST**
@@ -45,17 +46,30 @@ Add these actions:
        - `X-GitHub-Api-Version` = `2022-11-28`
      - Request Body: **JSON**
        - `title` (Text) = the **Shortcut Input** variable
+       - `body` (Text) = the **Provided Input** variable from step 1
        - `labels` (Array) with one Text item: `pending`
-2. **Get Dictionary Value** > Value for `number` > in **Contents of URL**
-3. **Show Notification**: `Queued as #` + the number from step 2
+3. **Get Dictionary Value** > Value for `number` > in **Contents of URL**
+4. **Show Notification**: `Queued as #` + the number from step 3
 
-If something is wrong (bad token, no network) step 2 finds no `number` and the notification will be empty or the shortcut shows an error. That is your signal it did not queue.
+If something is wrong (bad token, no network) step 3 finds no `number` and the notification will be empty or the shortcut shows an error. That is your signal it did not queue.
 
 ## 3. Use it
 
-Instagram > open the reel > paper-plane Share > **Share to...** (the iOS share sheet; wording varies by version) > **Save Reel**.
+Instagram > open the reel > paper-plane Share > **Share to...** (the iOS share sheet; wording varies by version) > **Save Reel** > type a note or leave it empty > **Done**.
 
 You should see the notification within a second or two. The issue appears in your library repo's Issues tab and the laptop job handles it next time it runs.
+
+## Notes: telling Claude what to do with a reel
+
+The note is optional. Claude treats it as your instruction, and it wins over the default filing rules. Examples:
+
+- `put this in a "future music player" folder` (creates or reuses the category `skills/future-music-player/`)
+- `write it as a checklist I can run against an app`
+- `focus on the caching part, ignore the rest`
+
+A reel with a note is kept unless it has no usable content. The note cannot change the library layout. It is capped at 2000 characters and shown in the PR. If the reel is already filed, the note is not applied and the issue comment says so.
+
+You can also add or edit a note by hand: write it in the issue description while the issue is still `pending`. From a terminal: `python3 pipeline/reel2skill.py --note "..." <url>`.
 
 ## No-token variant
 
@@ -64,7 +78,7 @@ If you do not want a token on the phone: build the Shortcut as
 1. **URL Encode** the Shortcut Input
 2. **Open URLs**: `https://github.com/<owner>/<library-repo>/issues/new?labels=pending&title=` + the encoded text
 
-Safari opens a pre-filled new-issue page (you must be signed in to GitHub in Safari). Tap **Submit new issue**. One extra tap per reel, no secret stored.
+Safari opens a pre-filled new-issue page (you must be signed in to GitHub in Safari). Type a note in the description if you want one, then tap **Submit new issue**. One extra tap per reel, no secret stored.
 
 ## What happens next
 

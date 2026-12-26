@@ -2,7 +2,8 @@
 """drain_queue: process reels queued as GitHub issues.
 
 Capture (iPhone Shortcut) creates an issue titled with the reel URL and the
-label `pending`. This script, run on the laptop (launchd or by hand), picks up
+label `pending`; an optional note in the issue body tells Claude how to file it.
+This script, run on the laptop (launchd or by hand), picks up
 open `pending` issues, runs reel2skill on each, then reports back on the issue:
 
     PR opened   -> comment + label `processed` + close
@@ -93,6 +94,11 @@ def extract_url(title: str, body: str) -> str | None:
     return None
 
 
+def extract_note(body: str, url: str) -> str:
+    """The owner's instructions: the issue body without the reel URL."""
+    return re.sub(re.escape(url) + r"(?![^\s])", "", body or "").strip()
+
+
 def failures_so_far(comment_bodies: list[str]) -> int:
     return sum(FAIL_MARK in (b or "") for b in comment_bodies)
 
@@ -149,12 +155,14 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
         relabel(slug, num, "failed")
         return "failed"
 
+    note = extract_note(issue.get("body", ""), url)
     ns = argparse.Namespace(dry_run=False, no_pr=False, force=False,
-                            keep_work=False, from_dir=None)
+                            keep_work=False, from_dir=None, note=note)
     try:
         out = r.process(url, ns, cfg)
     except r.AlreadyIngested as e:
-        comment(slug, num, f"Skipped: {e}")
+        ignored = "\n\nYour note was NOT applied, because this reel is already filed." if note else ""
+        comment(slug, num, f"Skipped: {e}{ignored}")
         relabel(slug, num, "processed")
         close(slug, num)
         return "ok"
@@ -183,8 +191,8 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
     else:
         comment(slug, num, f"Discarded: {res.get('reason', 'not worth keeping')}\n\n"
                            f"{res.get('summary', '')}\n\n"
-                           "Think this was wrong? There is no override yet; add the note to "
-                           "`inbox/` by hand.")
+                           "Think this was wrong? Reopen the issue, write your instruction in its "
+                           "description, and re-add `pending`.")
         relabel(slug, num, "discarded")
     close(slug, num)
     log(f"#{num}: {out.action} {out.pr_url}")

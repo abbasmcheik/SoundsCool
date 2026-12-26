@@ -28,6 +28,19 @@ class ExtractUrl(unittest.TestCase):
             "https://www.instagram.com/p/Z9/")
 
 
+class ExtractNote(unittest.TestCase):
+    URL = "https://www.instagram.com/reel/AbC/"
+
+    def test_empty_body(self):
+        for body in ("", None, "  \n", self.URL):
+            self.assertEqual(d.extract_note(body, self.URL), "", body)
+
+    def test_note_without_the_url(self):
+        self.assertEqual(d.extract_note("put it in future music player", self.URL),
+                         "put it in future music player")
+        self.assertEqual(d.extract_note(f"{self.URL}\nas a checklist", self.URL), "as a checklist")
+
+
 class Retries(unittest.TestCase):
     def test_counts_only_marked_comments(self):
         bodies = [f"x {d.FAIL_MARK}", "human comment", f"{d.MARK}\nPR opened", d.FAIL_MARK]

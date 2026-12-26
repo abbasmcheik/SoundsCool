@@ -36,6 +36,7 @@ _LAYOUT = [
     re.compile(r"^inbox/[A-Za-z0-9][A-Za-z0-9._-]*\.md$"),
 ]
 ACTIONS = {"append", "create", "inbox", "discard"}
+MAX_NOTE = 2000  # characters of the owner's note passed to Claude
 
 DEFAULTS = {
     "cache_dir": "~/.cache/soundscool",
@@ -337,10 +338,12 @@ def understand(url: str, rid: str, wd: Path, cfg: dict) -> dict:
 # ---------------------------------------------------------------- stage 2: Claude
 
 
-def build_prompt(url: str, rid: str, wd: Path) -> str:
+def build_prompt(url: str, rid: str, wd: Path, note: str = "") -> str:
     text = PROMPT_FILE.read_text()
+    # NOTE goes last, so "{{...}}" typed inside a note is never expanded
     for k, v in {"URL": url, "ID": rid, "WORKDIR": str(wd),
-                 "DATE": dt.date.today().isoformat()}.items():
+                 "DATE": dt.date.today().isoformat(),
+                 "NOTE": note.strip()[:MAX_NOTE] or "(none)"}.items():
         text = text.replace("{{" + k + "}}", v)
     return text
 
@@ -352,7 +355,7 @@ def claude_env() -> dict:
     return env
 
 
-def ingest(url: str, rid: str, wd: Path, cfg: dict) -> dict:
+def ingest(url: str, rid: str, wd: Path, cfg: dict, note: str = "") -> dict:
     log("asking Claude (subscription) to file it")
     result_file = wd / "result.json"
     result_file.unlink(missing_ok=True)
@@ -365,7 +368,7 @@ def ingest(url: str, rid: str, wd: Path, cfg: dict) -> dict:
         cmd += ["--model", cfg["claude_model"]]
     cmd += ["--add-dir", str(wd)]
     try:
-        out = run(cmd, cwd=REPO, env=claude_env(), input=build_prompt(url, rid, wd),
+        out = run(cmd, cwd=REPO, env=claude_env(), input=build_prompt(url, rid, wd, note),
                   timeout=int(cfg["claude_timeout_s"]))
     except StepError as e:
         if _RATE_RE.search(str(e)):
@@ -484,7 +487,7 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
     if not args.force:
         hit = already_ingested(url, rid)
         if hit:
-            raise AlreadyIngested(f"already in the library: {hit} (use --force to redo)")
+            raise AlreadyIngested(f"already in the library: {hit}")
 
     if args.from_dir and not (wd / "meta.json").exists():
         raise StepError(f"--from-dir needs {wd}/meta.json (and transcript.txt, frames/)")
@@ -519,7 +522,8 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
     try:
         skills_before = set(list_skills(REPO))
         cats_before = list_categories(REPO)
-        result = ingest(url, rid, wd, cfg)
+        note = (args.note or "").strip()[:MAX_NOTE]
+        result = ingest(url, rid, wd, cfg, note)
         out.result, out.action = result, result["action"]
 
         changed = parse_changed_paths(
@@ -567,7 +571,10 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
             return out
 
         git("push", "-q", "-u", "origin", branch)
-        body = (f"**Source:** {url}\n\n**Action:** `{result['action']}`"
+        quoted = "\n".join(f"> {line}" for line in note.splitlines())
+        body = (f"**Source:** {url}\n\n"
+                + (f"**Your note:**\n\n{quoted}\n\n" if note else "") +
+                f"**Action:** `{result['action']}`"
                 f"{' -> `' + str(result.get('skill')) + '`' if result.get('skill') else ''}\n"
                 f"**Confidence:** {result.get('confidence', '?')}\n\n"
                 + (f"> **New category:** `{'`, `'.join(new_cats)}`. Check it is not a "
@@ -607,6 +614,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--from-dir", metavar="DIR",
                     help="reuse prepared material (meta.json, transcript.txt, frames/) instead of downloading")
     ap.add_argument("--keep-work", action="store_true", help="keep downloaded material")
+    ap.add_argument("--note", default="",
+                    help="your own instructions for this reel (where to file it, how to write it)")
     ap.add_argument("--json", action="store_true", help="print outcome as JSON on stdout")
     args = ap.parse_args(argv)
     cfg = load_config()
@@ -614,7 +623,8 @@ def main(argv: list[str] | None = None) -> int:
         ensure_library(cfg)
         out = process(args.url, args, cfg)
     except StepError as e:
-        print(f"error: {e}", file=sys.stderr)
+        hint = " (use --force to redo)" if isinstance(e, AlreadyIngested) else ""
+        print(f"error: {e}{hint}", file=sys.stderr)
         return 1
     if args.json:
         print(json.dumps(out.__dict__, ensure_ascii=False))

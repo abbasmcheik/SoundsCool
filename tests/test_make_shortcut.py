@@ -37,7 +37,7 @@ class Shortcut(unittest.TestCase):
                 start, length = map(int, re.findall(r"\d+", rng))
                 self.assertEqual(tok["string"][start:start + length], m.OBJ, tok)
                 found += 1
-        self.assertEqual(found, 3)  # token in header, shared link in title, number in notification
+        self.assertEqual(found, 4)  # token, shared link, note, issue number
 
     def test_variable_references_resolve_to_earlier_actions(self):
         uuids = [a["WFWorkflowActionParameters"]["UUID"] for a in self.wf["WFWorkflowActions"]]
@@ -47,8 +47,16 @@ class Shortcut(unittest.TestCase):
                     if "OutputUUID" in att:
                         self.assertLess(uuids.index(att["OutputUUID"]), i)
 
+    def test_asks_for_a_note_and_sends_it_as_issue_body(self):
+        ask, post = (self.wf["WFWorkflowActions"][i] for i in (1, 2))
+        self.assertEqual(ask["WFWorkflowActionIdentifier"], "is.workflow.actions.ask")
+        body = [i for i in post["WFWorkflowActionParameters"]["WFJSONValues"]["Value"]
+                ["WFDictionaryFieldValueItems"] if i["WFKey"]["Value"]["string"] == "body"][0]
+        ref = body["WFValue"]["Value"]["attachmentsByRange"]["{0, 1}"]
+        self.assertEqual(ref["OutputUUID"], ask["WFWorkflowActionParameters"]["UUID"])
+
     def test_posts_to_issues_api_with_pending_label(self):
-        p = self.wf["WFWorkflowActions"][1]["WFWorkflowActionParameters"]
+        p = self.wf["WFWorkflowActions"][2]["WFWorkflowActionParameters"]
         self.assertEqual(p["WFURL"], "https://api.github.com/repos/owner/Repo/issues")
         self.assertEqual(p["WFHTTPMethod"], "POST")
         labels = [i for i in p["WFJSONValues"]["Value"]["WFDictionaryFieldValueItems"]
