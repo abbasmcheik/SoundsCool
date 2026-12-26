@@ -96,6 +96,8 @@ soundscool logs      # follow the log
 
 Nothing starts by itself. `start` is not a login item, so it ends at logout or reboot. While it runs it checks every 30 minutes, and an empty queue never calls Claude.
 
+Processed issues and their PRs are titled `{Reel|Image|Text} from {Instagram|X} : {description}`, and the link moves to the issue description. (`Reel` means any video.)
+
 Each processed issue gets a comment: a PR link, the discard reason, or a failure note (3 attempts, then labelled `failed`). If Claude hits your usage limit, the run stops and the rest stay `pending`.
 
 <details>

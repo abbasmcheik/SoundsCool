@@ -141,6 +141,16 @@ def prior_failures(slug: str, num: int) -> int:
     return failures_so_far([c.get("body", "") for c in json.loads(out)["comments"]])
 
 
+def rename(slug: str, num: int, title: str, url: str, note: str) -> None:
+    """Friendly title; the link moves to the first line of the description,
+    so that a reopened issue can still be processed."""
+    body = f"{r.x_post.canonical_url(url)}\n\n{note}".strip()
+    try:
+        gh("issue", "edit", str(num), "-R", slug, "--title", title, "--body-file", "-", input=body)
+    except r.StepError as e:  # cosmetic: never fail a processed reel over it
+        log(f"#{num}: could not rename: {e}")
+
+
 # ---------------------------------------------------------------- one issue
 
 
@@ -163,6 +173,7 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
     except r.AlreadyIngested as e:
         ignored = "\n\nYour note was NOT applied, because this reel is already filed." if note else ""
         comment(slug, num, f"Skipped: {e}{ignored}")
+        rename(slug, num, r.duplicate_title(url, e.heading, cfg), url, note)
         relabel(slug, num, "processed")
         close(slug, num)
         return "ok"
@@ -183,6 +194,9 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
         return "failed"
 
     res = out.result or {}
+    title = out.title if out.pr_url else f"{out.title} (discarded)"
+    if out.title:
+        rename(slug, num, title, url, note)
     if out.pr_url:
         comment(slug, num, f"PR opened: {out.pr_url}\n\n**{res.get('title', '')}** "
                            f"({res.get('action')}, confidence {res.get('confidence', '?')})\n\n"
@@ -191,8 +205,8 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
     else:
         comment(slug, num, f"Discarded: {res.get('reason', 'not worth keeping')}\n\n"
                            f"{res.get('summary', '')}\n\n"
-                           "Think this was wrong? Reopen the issue, write your instruction in its "
-                           "description, and re-add `pending`.")
+                           "Think this was wrong? Reopen the issue, add your instruction to its "
+                           "description (keep the link), and re-add `pending`.")
         relabel(slug, num, "discarded")
     close(slug, num)
     log(f"#{num}: {out.action} {out.pr_url}")

@@ -121,6 +121,34 @@ class Render(unittest.TestCase):
         self.assertEqual(x.pick_video_url({"url": "plain"}), "plain")
 
 
+class Titles(unittest.TestCase):
+    def test_kind(self):
+        video = {"videos": [{"url": "v"}], "photos": [{"url": "p"}]}
+        self.assertEqual(x.post_kind(post(1, media=video)), "Reel")
+        self.assertEqual(x.post_kind(post(1, quote=post(2, media={"photos": [{}]}))), "Image")
+        self.assertEqual(x.post_kind(post(1)), "Text")
+
+    def test_format_has_no_link(self):
+        self.assertEqual(r.friendly_title("https://x.com/a/status/1", "Text", "Use  https://a.test  wisely"),
+                         "Text from X : Use wisely")
+        self.assertEqual(r.friendly_title("https://www.instagram.com/reel/A/", "Reel", "Tips"),
+                         "Reel from Instagram : Tips")
+        self.assertLessEqual(len(r.friendly_title("https://x.com/a/status/1", "Text", "y" * 500)), 200)
+
+    def test_renamed_issue_can_be_processed_again(self):
+        calls, real = [], d.gh
+        d.gh = lambda *a, input=None: calls.append((a, input))
+        try:
+            d.rename("me/lib", 3, "Reel from X : t", "https://x.com/a/status/1?s=1", "as a checklist")
+        finally:
+            d.gh = real
+        args, body = calls[0]
+        title = args[args.index("--title") + 1]
+        url = d.extract_url(title, body)
+        self.assertEqual(url, "https://x.com/a/status/1")
+        self.assertEqual(d.extract_note(body, url), "as a checklist")
+
+
 class MediaHosts(unittest.TestCase):
     def test_only_x_media_hosts_over_https(self):
         for bad in ("http://pbs.twimg.com/a.jpg", "https://evil.com/a.jpg", "file:///etc/passwd",

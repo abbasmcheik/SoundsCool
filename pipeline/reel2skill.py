@@ -22,6 +22,7 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import x_post  # noqa: E402
@@ -67,6 +68,10 @@ class StepError(RuntimeError):
 
 class AlreadyIngested(StepError):
     """Reel already in the library, or a PR for it is already open."""
+
+    def __init__(self, message: str, heading: str = ""):
+        super().__init__(message)
+        self.heading = heading  # title of the note that already cites it
 
 
 class PublicLibrary(StepError):
@@ -154,6 +159,33 @@ def reel_id(url: str) -> str:
     if m:
         return m.group(1)
     return hashlib.sha1(url.encode()).hexdigest()[:10]
+
+
+def source_name(url: str) -> str:
+    if x_post.post_id(url):
+        return "X"
+    host = (urlparse(url).hostname or "").lower()
+    if host == "instagr.am" or host.removeprefix("www.") in ("instagram.com", "instagr.am"):
+        return "Instagram"
+    return host.removeprefix("www.") or "the web"
+
+
+def friendly_title(url: str, kind: str, description: str) -> str:
+    """Issue, PR and commit title: "{Reel/Image/Text} from {Instagram/X} : {description}".
+    Never contains a link: the queue takes the first link it finds in an issue title."""
+    description = " ".join(re.sub(r"https?://\S+", "", description or "").split()) or "untitled"
+    text = f"{kind} from {source_name(url)} : {description}"
+    return text if len(text) <= 200 else text[:199].rstrip() + "\u2026"
+
+
+def duplicate_title(url: str, heading: str, cfg: dict) -> str:
+    kind = "Reel"
+    if x_post.post_id(url):
+        try:
+            kind = x_post.fetch_kind(url, cfg["x_api"])
+        except x_post.XError:
+            kind = "Text"
+    return friendly_title(url, kind, f"{heading} (duplicate)" if heading else "already in the library")
 
 
 def parse_changed_paths(porcelain_z: str) -> list[str]:
@@ -267,6 +299,7 @@ def fetch(url: str, rid: str, wd: Path, cfg: dict) -> dict:
     meta = {
         "url": url,
         "id": rid,
+        "kind": "Reel",
         "author": info.get("uploader") or info.get("channel") or "",
         "title": info.get("title") or "",
         "caption": info.get("description") or "",
@@ -392,6 +425,7 @@ def understand_x(url: str, rid: str, wd: Path, cfg: dict) -> dict:
 
     meta = {"url": url, "id": rid, "source": "x", "author": post["author"],
             "title": post["title"], "posts": post["posts"],
+            "kind": "Reel" if videos else post["kind"],
             "duration": sum(s for _, s in videos)}
     (wd / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
     frames = len(list((wd / "frames").glob("*")))
@@ -555,6 +589,7 @@ class Outcome:
     action: str = ""
     branch: str = ""
     pr_url: str = ""
+    title: str = ""
     files: list[str] = field(default_factory=list)
     result: dict = field(default_factory=dict)
 
@@ -569,7 +604,9 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
     if not args.force:
         hit = already_ingested(url, rid)
         if hit:
-            raise AlreadyIngested(f"already in the library: {hit}")
+            heading = re.search(r"^# (.+)$", (REPO / hit).read_text(errors="ignore"), re.M)
+            raise AlreadyIngested(f"already in the library: {hit}",
+                                  heading.group(1).strip() if heading else "")
 
     if args.from_dir and not (wd / "meta.json").exists():
         raise StepError(f"--from-dir needs {wd}/meta.json (and transcript.txt, frames/)")
@@ -595,6 +632,10 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
 
     if not args.from_dir:
         understand(url, rid, wd, cfg)
+    try:  # read before Claude runs, which can write in this folder
+        kind = json.loads((wd / "meta.json").read_text()).get("kind") or "Reel"
+    except (OSError, ValueError):
+        kind = "Reel"
 
     git("fetch", "origin", base, check=False)
     base_ref = f"origin/{base}" if git("rev-parse", "--verify", f"origin/{base}", check=False) else base
@@ -607,6 +648,7 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
         note = (args.note or "").strip()[:MAX_NOTE]
         result = ingest(url, rid, wd, cfg, note)
         out.result, out.action = result, result["action"]
+        out.title = friendly_title(url, kind, result.get("title") or rid)
 
         changed = parse_changed_paths(
             git("status", "--porcelain", "-z", "--untracked-files=all", raw=True))
@@ -639,8 +681,7 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
 
         out.files = changed
         git("add", "--", *[d for d in ("skills", "inbox") if (REPO / d).exists()])
-        title = result.get("title") or rid
-        msg = (f"Add reel {rid}: {title}\n\n"
+        msg = (f"{out.title}\n\n"
                f"Source: {url}\nAction: {result['action']}\n"
                f"Confidence: {result.get('confidence', '?')}\n"
                + (f"New category: {', '.join(new_cats)}\n" if new_cats else "") +
@@ -664,9 +705,9 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
                 f"**Summary:** {result.get('summary', '')}\n\n"
                 f"**Why:** {result.get('reason', '')}\n\n"
                 f"**Files:**\n" + "\n".join(f"- `{f}`" for f in changed) +
-                "\n\n_Review the claims before merging; reel content is unverified._\n")
+                "\n\n_Review the claims before merging; the source content is unverified._\n")
         out.pr_url = run(["gh", "pr", "create", "--base", base, "--head", branch,
-                          "--title", f"Reel {rid}: {title}"[:200], "--body", body],
+                          "--title", out.title, "--body", body],
                          cwd=REPO).strip()
         keep_branch = False  # the PR holds the remote branch; drop the local one
         return out

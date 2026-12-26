@@ -316,6 +316,21 @@ def has_media(post: dict) -> bool:
     return False
 
 
+def post_kind(post: dict) -> str:
+    """"Reel" (has video), "Image" or "Text", counting the quoted post."""
+    attached = [p.get("media") or {} for p in (post, post.get("quote") or {})]
+    if any(a.get("videos") for a in attached):
+        return "Reel"
+    return "Image" if any(a.get("photos") for a in attached) else "Text"
+
+
+def fetch_kind(url: str, api: str) -> str:
+    """post_kind without downloading anything."""
+    pid = post_id(url)
+    posts, _ = load_thread(api, pid)
+    return post_kind(next(p for p in posts if str(p["id"]) == pid))
+
+
 # ---------------------------------------------------------------- fetch
 
 
@@ -350,4 +365,5 @@ def fetch(url: str, wd: Path, api: str, max_video_s: int) -> dict:
         "photos": len(media.photos),
         "videos": [(name, seconds) for _, name, seconds in media.videos],
         "has_media": has_media(shared),
+        "kind": post_kind(shared),
     }
