@@ -46,14 +46,17 @@ flowchart LR
 <summary><b>One-time setup (macOS)</b></summary>
 
 ```bash
-brew install yt-dlp ffmpeg whisper-cpp
+git clone https://github.com/abbasmcheik/SoundsCool.git && cd SoundsCool
+brew install yt-dlp ffmpeg whisper-cpp gh
 mkdir -p ~/.cache/soundscool/models
 curl -L -o ~/.cache/soundscool/models/ggml-small.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
-claude                  # logged in with your subscription
+claude                  # Claude Code, logged in with your subscription
+gh auth login           # your personal account; organization-owned libraries are not supported
 
-# Your skills live in a SEPARATE, PRIVATE repo (see "Privacy" below):
-gh repo create <you>/soundscool-library --private
+# Your skills live in a SEPARATE, PRIVATE repo (see "Privacy" below).
+# --add-readme matters: the tool fails on an empty repo, which has no main branch.
+gh repo create <you>/soundscool-library --private --add-readme
 cp pipeline/config.example.toml pipeline/config.toml   # set library_repo = "<you>/soundscool-library"
 
 gh auth status                            # the active account must own the library repo
