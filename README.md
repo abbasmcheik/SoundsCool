@@ -70,6 +70,14 @@ If Instagram asks for login, set `cookies_browser = "chrome"` (or `safari`, `fir
 
 </details>
 
+### PRs that need checking
+
+Claude has no web access, so it cannot fact-check. A PR is labelled **`needs-verification`** when Claude says a claim should be checked, and also, decided in code so a post cannot talk its way out, when the added text names a CVE, contains an install or download-and-run command, links somewhere other than the source, or has low confidence. The PR lists the reasons. `soundscool review --merge-all` never merges a labelled PR; remove the label (or use `soundscool review`) once you have checked it. Cleanup PRs are always labelled.
+
+### Instagram image and carousel posts
+
+Share them like a reel. `yt-dlp` only handles video, so these are read from Instagram's public embed page: caption, every slide (images, and up to 3 videos), no login. If Instagram shows only the cover, the note says the other slides are missing.
+
 ### X (Twitter) posts
 
 Share an X post the same way as a reel. No X account or API key.
@@ -92,6 +100,9 @@ soundscool start     # run now, then every 30 min, until you stop it
 soundscool stop      # stop the periodic job
 soundscool status    # running? how many reels waiting? last log lines
 soundscool logs      # follow the log
+soundscool review    # merge, diff or close open PRs (--list, --merge-all)
+soundscool retry     # requeue failed links (or: soundscool retry 12 14) and run them
+soundscool cleanup   # merge overlapping notes, flag stale ones; opens a PR
 ```
 
 Nothing starts by itself. `start` is not a login item, so it ends at logout or reboot. While it runs it checks every 30 minutes, and an empty queue never calls Claude.
@@ -152,7 +163,8 @@ Personal-use tooling. Downloading reels and posts may be restricted by Instagram
 ## Repo map
 
 ```
-pipeline/    reel2skill.py (one link), x_post.py (X), drain_queue.py (the queue), prompts/
+pipeline/    reel2skill.py (one link), x_post.py (X), ig_post.py (IG images), web.py (safe downloads)
+             drain_queue.py (queue, retry), review.py, cleanup.py, prompts/
 scripts/     soundscool (run/start/stop CLI), make_shortcut.py (iPhone shortcut generator)
 docs/        design notes, library layout, phone setup
 tests/       unit tests

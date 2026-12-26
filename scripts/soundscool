@@ -8,6 +8,9 @@
 #   soundscool logs         follow the log
 #   soundscool install-cli  put `soundscool` on your PATH (~/.local/bin)
 #   soundscool uninstall-cli
+#   soundscool review       go through open pull requests (--list, --merge-all)
+#   soundscool retry [N..]  requeue failed issues (or issues N) and run them now
+#   soundscool cleanup      tidy the library; opens a pull request
 #
 # `start` does NOT survive a reboot or logout: nothing runs unless you start it.
 set -euo pipefail
@@ -107,6 +110,18 @@ case "${1:-help}" in
     echo "last log lines:"
     tail -n 8 "$LOG" 2>/dev/null | sed 's/^/  /' || echo "  (no log yet)"
     ;;
+  review)
+    shift
+    "$PYTHON" -I "$REPO/pipeline/review.py" "$@"
+    ;;
+  retry)
+    shift
+    drain --wait-network 2 --retry "$@"
+    ;;
+  cleanup)
+    shift
+    "$PYTHON" -I "$REPO/pipeline/cleanup.py" "$@"
+    ;;
   logs)
     mkdir -p "$STATE/logs"; touch "$LOG"
     exec tail -n 30 -f "$LOG"
@@ -121,6 +136,6 @@ case "${1:-help}" in
     rm -f "$CLI_LINK"; echo "removed $CLI_LINK"
     ;;
   *)
-    sed -n '2,12p' "$0"
+    sed -n '2,15p' "$0"
     ;;
 esac

@@ -35,6 +35,7 @@ import reel2skill as r  # noqa: E402
 ALLOWED_HOSTS = {"instagram.com", "www.instagram.com", "instagr.am", "www.instagr.am"}
 MAX_ATTEMPTS = 3
 FAIL_MARK = "<!-- soundscool:failed -->"
+RETRY_MARK = "<!-- soundscool:retry -->"
 MARK = "<!-- soundscool -->"
 
 LABELS = {
@@ -100,6 +101,11 @@ def extract_note(body: str, url: str) -> str:
 
 
 def failures_so_far(comment_bodies: list[str]) -> int:
+    """Failed attempts since the last `soundscool retry`."""
+    for i in range(len(comment_bodies) - 1, -1, -1):
+        if RETRY_MARK in (comment_bodies[i] or ""):
+            comment_bodies = comment_bodies[i + 1:]
+            break
     return sum(FAIL_MARK in (b or "") for b in comment_bodies)
 
 
@@ -141,6 +147,34 @@ def prior_failures(slug: str, num: int) -> int:
     return failures_so_far([c.get("body", "") for c in json.loads(out)["comments"]])
 
 
+def has_friendly_title(title: str) -> bool:
+    return bool(re.match(r"(Reel|Image|Text) from (X|Instagram) : ", title or ""))
+
+
+# ---------------------------------------------------------------- retry
+
+
+def requeue(slug: str, num: int) -> dict:
+    """Put an issue back in the queue with a fresh set of attempts. Returns it."""
+    issue = json.loads(gh("issue", "view", str(num), "-R", slug, "--json",
+                          "number,title,body,createdAt,state,labels"))
+    if issue["state"] == "CLOSED":
+        gh("issue", "reopen", str(num), "-R", slug)
+    edit = ["issue", "edit", str(num), "-R", slug, "--add-label", "pending"]
+    for label in issue["labels"]:
+        if label["name"] in ("failed", "discarded", "processed"):
+            edit += ["--remove-label", label["name"]]
+    gh(*edit)
+    comment(slug, num, "Requeued by `soundscool retry`.", RETRY_MARK)
+    return issue
+
+
+def failed_issues(slug: str) -> list[int]:
+    out = gh("issue", "list", "-R", slug, "--label", "failed", "--state", "open",
+             "--limit", "50", "--json", "number")
+    return sorted(i["number"] for i in json.loads(out))
+
+
 def rename(slug: str, num: int, title: str, url: str, note: str) -> None:
     """Friendly title; the link moves to the first line of the description,
     so that a reopened issue can still be processed."""
@@ -173,7 +207,8 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
     except r.AlreadyIngested as e:
         ignored = "\n\nYour note was NOT applied, because this reel is already filed." if note else ""
         comment(slug, num, f"Skipped: {e}{ignored}")
-        rename(slug, num, r.duplicate_title(url, e.heading, cfg), url, note)
+        if not has_friendly_title(issue["title"]):
+            rename(slug, num, r.duplicate_title(url, e.heading, cfg), url, note)
         relabel(slug, num, "processed")
         close(slug, num)
         return "ok"
@@ -200,7 +235,9 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
     if out.pr_url:
         comment(slug, num, f"PR opened: {out.pr_url}\n\n**{res.get('title', '')}** "
                            f"({res.get('action')}, confidence {res.get('confidence', '?')})\n\n"
-                           f"{res.get('summary', '')}")
+                           f"{res.get('summary', '')}"
+                           + (f"\n\n**Needs verification** before merging ({len(out.verify)} reasons, "
+                              f"listed in the PR)." if out.verify else ""))
         relabel(slug, num, "processed")
     else:
         comment(slug, num, f"Discarded: {res.get('reason', 'not worth keeping')}\n\n"
@@ -219,6 +256,8 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="drain_queue", description=__doc__.split("\n")[0])
     ap.add_argument("--dry-run", action="store_true", help="list what would be processed, change nothing")
+    ap.add_argument("--retry", type=int, nargs="*", metavar="ISSUE",
+                    help="requeue these issues (none given: all `failed` ones) and process them now")
     ap.add_argument("--max", type=int, help="max reels this run (default: config max_reels_per_run)")
     ap.add_argument("--init", action="store_true", help="create the queue labels and exit")
     ap.add_argument("--log-file", type=Path, help="append all output here (rotated at 1 MB)")
@@ -250,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.init:
                 ensure_labels(slug)
                 return None
+            if args.retry is not None:
+                return args.retry or failed_issues(slug)
             return pending_issues(slug)
 
         try:
@@ -265,12 +306,22 @@ def main(argv: list[str] | None = None) -> int:
             log(f"cannot reach GitHub (offline, or wrong gh account?): {e}")
             return 0
 
+        if args.retry is not None and not args.dry_run:  # outside reach_github: never requeue twice
+            try:
+                issues = [requeue(slug, n) for n in issues]
+            except r.StepError as e:
+                log(f"retry failed: {e}")
+                return 1
+
         if not issues:
-            log("queue empty")
+            log("nothing to retry" if args.retry is not None else "queue empty")
             return 0  # no checkout, no Claude, no quota
 
-        limit = args.max or int(cfg["max_reels_per_run"])
+        limit = args.max or (len(issues) if args.retry else int(cfg["max_reels_per_run"]))
         if args.dry_run:
+            if args.retry is not None:
+                log(f"would requeue: {', '.join(f'#{n}' for n in issues) or 'nothing'}")
+                return 0
             for i in issues[:limit]:
                 log(f"would process #{i['number']}: {extract_url(i['title'], i.get('body', '')) or 'NO URL'}")
             return 0

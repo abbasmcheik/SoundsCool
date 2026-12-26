@@ -8,20 +8,20 @@ Stdlib only.
 """
 from __future__ import annotations
 
-import http.client
 import json
 import re
-import urllib.error
-import urllib.request
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
+
+import web
+
+XError = web.FetchError
 
 X_HOSTS = {"x.com", "www.x.com", "mobile.x.com",
            "twitter.com", "www.twitter.com", "mobile.twitter.com"}
 MEDIA_HOSTS = {"pbs.twimg.com", "video.twimg.com"}
 _PATH_RE = re.compile(r"^/(i/web|[A-Za-z0-9_]{1,30})/status(?:es)?/(\d{1,25})(?:/|$)")
 
-USER_AGENT = "soundscool"
 MAX_THREAD_CALLS = 5      # one call truncates long threads; follow from the last post
 MAX_POSTS = 100
 MAX_PHOTOS = 12           # each one costs Claude quota to read
@@ -30,14 +30,6 @@ MAX_BITRATE = 2_500_000   # enough for speech and on-screen text
 MAX_JSON_BYTES = 10_000_000
 MAX_PHOTO_BYTES = 15_000_000
 MAX_VIDEO_BYTES = 300_000_000
-
-
-class XError(RuntimeError):
-    """Reading a post failed. `status` is the HTTP status, when there was one."""
-
-    def __init__(self, message: str, status: int = 0):
-        super().__init__(message)
-        self.status = status
 
 
 # ---------------------------------------------------------------- URLs
@@ -73,44 +65,10 @@ def canonical_url(url: str) -> str:
 # ---------------------------------------------------------------- HTTP
 
 
-class _SameHosts(urllib.request.HTTPRedirectHandler):
-    def __init__(self, hosts: set[str]):
-        self.hosts = hosts
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _check(newurl, self.hosts)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def _check(url: str, hosts: set[str]) -> None:
-    parts = urlparse(url)
-    if parts.scheme != "https" or (parts.hostname or "").lower() not in hosts:
-        raise XError(f"refusing to fetch from {parts.scheme}://{parts.hostname}")
-
-
-def _read(url: str, hosts: set[str], limit: int, sink) -> None:
-    """GET url (https, allowed hosts only, redirects included) into sink(chunk)."""
-    _check(url, hosts)
-    opener = urllib.request.build_opener(_SameHosts(hosts))
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    size = 0
-    try:
-        with opener.open(req, timeout=60) as resp:
-            while chunk := resp.read(1 << 16):
-                size += len(chunk)
-                if size > limit:
-                    raise XError(f"response larger than {limit} bytes")
-                sink(chunk)
-    except urllib.error.HTTPError as e:
-        raise XError(f"HTTP {e.code} from {urlparse(url).hostname}", e.code) from e
-    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
-        raise XError(f"cannot reach {urlparse(url).hostname}: {e}") from e
-
-
 def api_get(api: str, path: str) -> dict:
     api = api.rstrip("/")
     chunks: list[bytes] = []
-    _read(api + path, {(urlparse(api).hostname or "").lower()}, MAX_JSON_BYTES, chunks.append)
+    web.read(api + path, {(urlparse(api).hostname or "").lower()}, MAX_JSON_BYTES, chunks.append)
     try:
         data = json.loads(b"".join(chunks))
     except ValueError as e:
@@ -118,11 +76,6 @@ def api_get(api: str, path: str) -> dict:
     if not isinstance(data, dict):
         raise XError("unexpected reply from the X post API")
     return data
-
-
-def download(url: str, dest: Path, limit: int) -> None:
-    with open(dest, "wb") as f:
-        _read(url, MEDIA_HOSTS, limit, f.write)
 
 
 # ---------------------------------------------------------------- thread
@@ -351,9 +304,9 @@ def fetch(url: str, wd: Path, api: str, max_video_s: int) -> dict:
     frames = wd / "frames"
     frames.mkdir(parents=True, exist_ok=True)
     for src, name in media.photos:
-        download(src, frames / name, MAX_PHOTO_BYTES)
+        web.download(src, frames / name, MEDIA_HOSTS, MAX_PHOTO_BYTES)
     for src, name, _ in media.videos:
-        download(src, wd / name, MAX_VIDEO_BYTES)
+        web.download(src, wd / name, MEDIA_HOSTS, MAX_VIDEO_BYTES)
     (wd / "post.md").write_text(text)
 
     title = ((shared.get("article") or {}).get("title")

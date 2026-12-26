@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline"))
 import drain_queue as d  # noqa: E402
 import reel2skill as r  # noqa: E402
+import web  # noqa: E402
 import x_post as x  # noqa: E402
 
 
@@ -154,7 +155,7 @@ class MediaHosts(unittest.TestCase):
         for bad in ("http://pbs.twimg.com/a.jpg", "https://evil.com/a.jpg", "file:///etc/passwd",
                     "https://pbs.twimg.com.evil.com/a.jpg"):
             with self.assertRaisesRegex(x.XError, "refusing"):
-                x._check(bad, x.MEDIA_HOSTS)
+                web.check(bad, x.MEDIA_HOSTS)
 
 
 if __name__ == "__main__":

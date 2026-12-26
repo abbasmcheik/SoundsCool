@@ -25,6 +25,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ig_post  # noqa: E402
+import web  # noqa: E402
 import x_post  # noqa: E402
 
 TOOL_DIR = Path(__file__).resolve().parent.parent
@@ -44,6 +46,10 @@ ACTIONS = {"append", "create", "inbox", "discard"}
 MAX_NOTE = 2000  # characters of the owner's note passed to Claude
 SECONDS_PER_FRAME = 3
 MIN_FRAMES = 6
+THUMB = 128              # frames are compared as THUMB x THUMB grayscale
+PIXEL_CHANGE = 24        # a pixel "changed" when its gray level moves by more
+SAME_FRAME = 0.002       # near duplicate: fewer than this share of pixels changed
+VERIFY_LABEL = "needs-verification"
 
 DEFAULTS = {
     "cache_dir": "~/.cache/soundscool",
@@ -180,6 +186,9 @@ def friendly_title(url: str, kind: str, description: str) -> str:
 
 def duplicate_title(url: str, heading: str, cfg: dict) -> str:
     kind = "Reel"
+    code = ig_post.shortcode(url)
+    if code and (ig_post.read_embed(code) or {}).get("type") in ("image", "carousel"):
+        kind = "Image"
     if x_post.post_id(url):
         try:
             kind = x_post.fetch_kind(url, cfg["x_api"])
@@ -352,6 +361,33 @@ def frame_times(duration: float, max_frames: int) -> list[float]:
     return [round((i + 0.5) * duration / n, 2) for i in range(n - 1)]
 
 
+def thumbnail(image: Path) -> bytes:
+    p = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(image), "-vf",
+                        f"scale={THUMB}:{THUMB},format=gray", "-f", "rawvideo", "-"],
+                       capture_output=True)
+    return p.stdout if p.returncode == 0 else b""
+
+
+def near_duplicate(a: bytes, b: bytes) -> bool:
+    if not a or len(a) != len(b):
+        return False
+    return sum(abs(x - y) > PIXEL_CHANGE for x, y in zip(a, b)) < SAME_FRAME * len(a)
+
+
+def drop_near_duplicates(images: list[Path]) -> int:
+    """Delete frames that look like the one after them. Walks backwards, so the
+    last (most complete) frame of a still stretch is the one kept."""
+    kept, dropped = b"", 0
+    for image in reversed(images):
+        thumb = thumbnail(image)
+        if near_duplicate(thumb, kept):
+            image.unlink()
+            dropped += 1
+        else:
+            kept = thumb
+    return dropped
+
+
 def keyframes(wd: Path, meta: dict, cfg: dict, prefix: str = "f") -> int:
     """Images of wd/<meta video> in time order, as wd/frames/<prefix>_NN.jpg.
     Sampled by time, not by scene change: slides that look alike were skipped."""
@@ -374,6 +410,9 @@ def keyframes(wd: Path, meta: dict, cfg: dict, prefix: str = "f") -> int:
                  str(frames / f"{prefix}_{i:02d}.jpg")])
         except StepError:
             pass  # a video track shorter than the file: keep the other frames
+    dropped = drop_near_duplicates(sorted(frames.glob(f"{prefix}_*.jpg")))
+    if dropped:
+        log(f"dropped {dropped} near-duplicate frames")
     return len(list(frames.glob(f"{prefix}_*.jpg")))
 
 
@@ -415,6 +454,14 @@ def understand_x(url: str, rid: str, wd: Path, cfg: dict) -> dict:
             with open(wd / "post.md", "a") as f:
                 f.write("\nVideo of the shared post: see transcript.txt and frames/v1_*.jpg\n")
 
+    meta = {"url": url, "id": rid, "source": "x", "author": post["author"],
+            "title": post["title"], "posts": post["posts"],
+            "kind": "Reel" if videos else post["kind"]}
+    return finish_post(wd, cfg, meta, videos)
+
+
+def finish_post(wd: Path, cfg: dict, meta: dict, videos: list[tuple[str, float]]) -> dict:
+    """Transcribe and frame each video of a post, then write meta.json."""
     speech = []
     for n, (name, seconds) in enumerate(videos, 1):
         video = {"video": name, "duration": seconds}
@@ -423,15 +470,23 @@ def understand_x(url: str, rid: str, wd: Path, cfg: dict) -> dict:
         keyframes(wd, video, cfg, prefix=f"v{n}")
     (wd / "transcript.txt").write_text("\n".join(speech))
 
-    meta = {"url": url, "id": rid, "source": "x", "author": post["author"],
-            "title": post["title"], "posts": post["posts"],
-            "kind": "Reel" if videos else post["kind"],
-            "duration": sum(s for _, s in videos)}
+    meta["duration"] = sum(s for _, s in videos)
     (wd / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-    frames = len(list((wd / "frames").glob("*")))
-    log(f"material ready: {post['posts']} posts, {post['photos']} photos, "
-        f"{len(videos)} videos, {frames} images")
+    images = len(list((wd / "frames").glob("*")))
+    log(f"material ready: {len(videos)} videos, {images} images")
     return meta
+
+
+def understand_ig_images(url: str, rid: str, wd: Path, cfg: dict, data: dict) -> dict:
+    """An Instagram image or carousel post, laid out like an X post."""
+    try:
+        post = ig_post.save(data, wd)
+    except web.FetchError as e:
+        raise StepError(str(e)) from e
+    videos = [(name, probe_duration(str(wd / name))) for name in post["videos"]]
+    meta = {"url": url, "id": rid, "source": "instagram", "author": post["author"],
+            "title": post["title"], "kind": "Reel" if videos else "Image"}
+    return finish_post(wd, cfg, meta, videos)
 
 
 def understand(url: str, rid: str, wd: Path, cfg: dict) -> dict:
@@ -439,7 +494,16 @@ def understand(url: str, rid: str, wd: Path, cfg: dict) -> dict:
     if x_post.post_id(url):
         return understand_x(url, rid, wd, cfg)
     shutil.rmtree(wd / "frames", ignore_errors=True)
-    meta = fetch(url, rid, wd, cfg)
+    data = ig_post.read_embed(ig_post.shortcode(url)) if ig_post.shortcode(url) else None
+    if data and data["type"] in ("image", "carousel"):
+        return understand_ig_images(url, rid, wd, cfg, data)
+    try:
+        meta = fetch(url, rid, wd, cfg)
+    except StepError as e:
+        # the embed page did not say what it is; yt-dlp says there is no video
+        if data and data["type"] == "unknown" and "no video" in str(e).lower():
+            return understand_ig_images(url, rid, wd, cfg, data)
+        raise
     transcript = transcribe(wd, meta, cfg)
     nframes = keyframes(wd, meta, cfg)
     log(f"material ready: {len(transcript.split())} words, {nframes} frames")
@@ -466,10 +530,8 @@ def claude_env() -> dict:
     return env
 
 
-def ingest(url: str, rid: str, wd: Path, cfg: dict, note: str = "") -> dict:
-    log("asking Claude (subscription) to file it")
-    result_file = wd / "result.json"
-    result_file.unlink(missing_ok=True)
+def run_claude(prompt: str, wd: Path, cfg: dict) -> str:
+    """Headless Claude in the library checkout: file tools only, plus wd."""
     cmd = ["claude", "-p", "--output-format", "text", "--no-session-persistence",
            "--setting-sources", "project,local",
            "--permission-mode", "acceptEdits",
@@ -479,12 +541,19 @@ def ingest(url: str, rid: str, wd: Path, cfg: dict, note: str = "") -> dict:
         cmd += ["--model", cfg["claude_model"]]
     cmd += ["--add-dir", str(wd)]
     try:
-        out = run(cmd, cwd=REPO, env=claude_env(), input=build_prompt(url, rid, wd, note),
-                  timeout=int(cfg["claude_timeout_s"]))
+        return run(cmd, cwd=REPO, env=claude_env(), input=prompt,
+                   timeout=int(cfg["claude_timeout_s"]))
     except StepError as e:
         if _RATE_RE.search(str(e)):
             raise RateLimited(str(e)) from e
         raise
+
+
+def ingest(url: str, rid: str, wd: Path, cfg: dict, note: str = "") -> dict:
+    log("asking Claude (subscription) to file it")
+    result_file = wd / "result.json"
+    result_file.unlink(missing_ok=True)
+    out = run_claude(build_prompt(url, rid, wd, note), wd, cfg)
     if result_file.exists():
         result = extract_json(result_file.read_text())
     else:
@@ -492,6 +561,64 @@ def ingest(url: str, rid: str, wd: Path, cfg: dict, note: str = "") -> dict:
     if result.get("action") not in ACTIONS:
         raise StepError(f"bad action in result: {result.get('action')!r}")
     return result
+
+
+# ---------------------------------------------------------------- what needs a human check
+
+_CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
+_INSTALL_RE = re.compile(
+    r"\b(?:npm (?:i|install)|npx|pnpm (?:add|dlx)|yarn (?:add|dlx)|pip3? install|uvx?|brew install|"
+    r"cargo install|go install|gem install|apt(?:-get)? install)[ \t]+[@A-Za-z0-9]"
+    r"|\b(?:curl|wget)\b[^\n|]*\|[ \t]*(?:sudo[ \t]+)?(?:ba|z)?sh\b")
+
+
+def one_line(text: str, limit: int = 200) -> str:
+    return " ".join(str(text).split())[:limit]
+
+
+def verification_reasons(result: dict, added: str, url: str) -> list[str]:
+    """Why a person should check this before merging. Empty: nothing flagged.
+    Claude's own flag, plus checks in code that reel content cannot talk it out of."""
+    reasons: list[str] = []
+    flag = result.get("needs_verification")
+    if flag is not False:
+        listed = result.get("verify")
+        listed = [one_line(v) for v in listed if str(v).strip()][:10] if isinstance(listed, list) else []
+        if flag is True:
+            reasons += listed or ["Claude flagged this without details"]
+        else:
+            reasons.append("Claude did not say whether this needs checking")
+    cves = sorted({c.upper() for c in _CVE_RE.findall(added)})
+    if cves:
+        reasons.append(f"Names a CVE: {', '.join(cves[:5])}")
+    if _INSTALL_RE.search(added):
+        reasons.append("Contains an install or download-and-run command")
+    if str(result.get("confidence", "")).lower() == "low":
+        reasons.append("Low confidence")
+    links = {u.rstrip(".,;:)>`'\"") for u in re.findall(r"https?://[^\s<>\"')\]`]+", added)}
+    other = sorted(u for u in links if u.split("?")[0].rstrip("/") != url.split("?")[0].rstrip("/"))
+    if other:
+        reasons.append(f"Links elsewhere: {', '.join(other[:3])}")
+    return reasons
+
+
+def added_lines() -> str:
+    """Text the staged change adds to the library."""
+    diff = git("diff", "--cached", "-U0", raw=True)
+    return "\n".join(line[1:] for line in diff.splitlines()
+                     if line.startswith("+") and not line.startswith("+++"))
+
+
+def ensure_verify_label(slug: str) -> None:
+    run(["gh", "label", "create", VERIFY_LABEL, "-R", slug, "--color", "d93f0b",
+         "--description", "Read and check this yourself before merging", "--force"], timeout=60)
+
+
+def verify_section(reasons: list[str]) -> str:
+    if not reasons:
+        return ""
+    return ("## Needs verification\nCheck these yourself before merging:\n"
+            + "\n".join(f"- {r}" for r in reasons) + "\n\n")
 
 
 # ---------------------------------------------------------------- git / PR
@@ -590,6 +717,7 @@ class Outcome:
     branch: str = ""
     pr_url: str = ""
     title: str = ""
+    verify: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     result: dict = field(default_factory=dict)
 
@@ -681,6 +809,11 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
 
         out.files = changed
         git("add", "--", *[d for d in ("skills", "inbox") if (REPO / d).exists()])
+        out.verify = verification_reasons(result, added_lines(), url)
+        label = []
+        if out.verify and not args.no_pr:
+            ensure_verify_label(library_slug(cfg))  # before the push: it must not get lost
+            label = ["--label", VERIFY_LABEL]
         msg = (f"{out.title}\n\n"
                f"Source: {url}\nAction: {result['action']}\n"
                f"Confidence: {result.get('confidence', '?')}\n"
@@ -695,7 +828,8 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
 
         git("push", "-q", "-u", "origin", branch)
         quoted = "\n".join(f"> {line}" for line in note.splitlines())
-        body = (f"**Source:** {url}\n\n"
+        body = (verify_section(out.verify) +
+                f"**Source:** {url}\n\n"
                 + (f"**Your note:**\n\n{quoted}\n\n" if note else "") +
                 f"**Action:** `{result['action']}`"
                 f"{' -> `' + str(result.get('skill')) + '`' if result.get('skill') else ''}\n"
@@ -707,7 +841,7 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
                 f"**Files:**\n" + "\n".join(f"- `{f}`" for f in changed) +
                 "\n\n_Review the claims before merging; the source content is unverified._\n")
         out.pr_url = run(["gh", "pr", "create", "--base", base, "--head", branch,
-                          "--title", out.title, "--body", body],
+                          "--title", out.title, "--body", body, *label],
                          cwd=REPO).strip()
         keep_branch = False  # the PR holds the remote branch; drop the local one
         return out
