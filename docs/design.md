@@ -43,7 +43,8 @@ The laptop may be off when you share a reel: the queue is just GitHub issues, dr
 
 - Claude gets only Read / Write / Edit / Glob / Grep. No shell, no web.
 - Reel content (transcript, caption, frames) is untrusted. The prompt says so, and the code verifies the result: any changed path outside the strict library layout is reverted and the run fails.
-- Only Instagram URLs are accepted from the queue (blocks internal-address and other-host URLs).
+- Only Instagram URLs and X post URLs are accepted from the queue (blocks internal-address and other-host URLs).
+- X posts are read through the FxTwitter API (`x_api`); media downloads are restricted to X's hosts, redirects included.
 - The tool refuses to push or open PRs if the active `gh` account does not own the library.
 - Append/create/inbox labels are derived from the files that actually changed, not from what the model claims.
 

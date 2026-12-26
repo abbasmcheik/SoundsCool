@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""reel2skill: turn one Instagram reel into a skill update, as a PR.
+"""reel2skill: turn one Instagram reel or X post into a skill update, as a PR.
 
-    fetch (yt-dlp) -> transcribe (whisper.cpp) + keyframes (ffmpeg)
+    fetch (yt-dlp; FxTwitter API for X) -> transcribe (whisper.cpp) + keyframes (ffmpeg)
     -> Claude (`claude -p`, subscription) decides append/create/inbox/discard
     -> branch reel/<id> -> commit -> push -> PR
 
@@ -13,6 +13,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -21,6 +22,9 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import x_post  # noqa: E402
 
 TOOL_DIR = Path(__file__).resolve().parent.parent
 # REPO is the PRIVATE LIBRARY checkout (skills + inbox). It is never the tool repo:
@@ -37,14 +41,18 @@ _LAYOUT = [
 ]
 ACTIONS = {"append", "create", "inbox", "discard"}
 MAX_NOTE = 2000  # characters of the owner's note passed to Claude
+SECONDS_PER_FRAME = 3
+MIN_FRAMES = 6
 
 DEFAULTS = {
     "cache_dir": "~/.cache/soundscool",
     "whisper_model": "~/.cache/soundscool/models/ggml-small.bin",
     "cookies_browser": "",  # e.g. "chrome" or "safari"; needed if Instagram demands login
-    "max_frames": 6,
+    "max_frames": 20,  # per video
     "claude_model": "",  # empty = Claude Code default
     "claude_timeout_s": 900,
+    "x_api": "https://api.fxtwitter.com",  # or your own FxEmbed instance
+    "x_max_video_s": 900,  # longer X videos are skipped
     "base_branch": "main",
     "max_reels_per_run": 5,  # used by drain_queue.py
     "library_repo": "",  # "owner/name" of YOUR PRIVATE GitHub repo that holds the skills
@@ -139,6 +147,9 @@ def reel_id(url: str) -> str:
     """Stable, filesystem/branch-safe id for a URL."""
     if not re.match(r"^https?://", url):
         raise StepError("url must start with http(s)://")
+    pid = x_post.post_id(url)
+    if pid:
+        return f"x-{pid}"
     m = _IG_RE.search(url)
     if m:
         return m.group(1)
@@ -267,6 +278,7 @@ def fetch(url: str, rid: str, wd: Path, cfg: dict) -> dict:
 
 
 def transcribe(wd: Path, meta: dict, cfg: dict) -> str:
+    """Transcript of wd/<meta video>, written to wd/transcript.txt."""
     out = wd / "transcript.txt"
     wav = wd / "audio.wav"
     log("extracting audio")
@@ -299,35 +311,100 @@ def probe_duration(video: str) -> float:
         return 0.0
 
 
-def keyframes(wd: Path, meta: dict, cfg: dict) -> int:
-    frames = wd / "frames"
-    shutil.rmtree(frames, ignore_errors=True)
-    frames.mkdir()
-    n = int(cfg["max_frames"])
-    video = str(wd / meta["video"])
-    scale = "scale='min(720,iw)':-2"
+def frame_times(duration: float, max_frames: int) -> list[float]:
+    """Timestamps spread evenly over the video, about one per SECONDS_PER_FRAME,
+    between MIN_FRAMES and max_frames. One slot is left for the very last frame."""
+    wanted = math.ceil(duration / SECONDS_PER_FRAME)
+    n = max(min(MIN_FRAMES, max_frames), min(max_frames, wanted))
+    return [round((i + 0.5) * duration / n, 2) for i in range(n - 1)]
 
-    def extract(vf: str) -> int:
-        for f in frames.glob("*.jpg"):
-            f.unlink()
-        try:
-            run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-vf", vf,
-                 "-fps_mode", "vfr", "-frames:v", str(n), "-q:v", "4",
-                 str(frames / "f_%02d.jpg")])
-        except StepError:
-            return 0
-        return len(list(frames.glob("*.jpg")))
+
+def keyframes(wd: Path, meta: dict, cfg: dict, prefix: str = "f") -> int:
+    """Images of wd/<meta video> in time order, as wd/frames/<prefix>_NN.jpg.
+    Sampled by time, not by scene change: slides that look alike were skipped."""
+    frames = wd / "frames"
+    frames.mkdir(exist_ok=True)
+    for old in frames.glob(f"{prefix}_*.jpg"):
+        old.unlink()
+    video = str(wd / meta["video"])
+    duration = probe_duration(video) or float(meta.get("duration") or 0) or 12.0
 
     log("extracting keyframes")
-    count = extract(f"select='gt(scene,0.25)',{scale}")
-    if count < 3:  # few scene cuts: sample evenly across the whole video
-        dur = float(meta.get("duration") or 0) or probe_duration(video) or 12.0
-        count = extract(f"fps={n}/{max(dur, 1):.2f},{scale}")
-    return count
+    shots = [(["-ss", f"{t:.2f}"], ["-frames:v", "1"])
+             for t in frame_times(duration, int(cfg["max_frames"]))]
+    # The last frame often holds the summary. -update overwrites one file until the end.
+    shots.append((["-sseof", "-1"], ["-update", "1"]))
+    for i, (seek, output) in enumerate(shots, 1):
+        try:
+            run(["ffmpeg", "-y", "-loglevel", "error", *seek, "-i", video,
+                 "-vf", "scale='min(720,iw)':-2", *output, "-q:v", "4",
+                 str(frames / f"{prefix}_{i:02d}.jpg")])
+        except StepError:
+            pass  # a video track shorter than the file: keep the other frames
+    return len(list(frames.glob(f"{prefix}_*.jpg")))
+
+
+def ytdlp_x_video(url: str, wd: Path, cfg: dict) -> float | None:
+    """Some older promo videos are invisible to the X API but not to yt-dlp.
+    Only X's own extractors are allowed, so links inside a post are never followed.
+    Returns the duration in seconds, or None when there is no video to take."""
+    target = wd / "video_1.mp4"
+    try:
+        run(["yt-dlp", "--ignore-config", "--use-extractors", "twitter,twitter:card,twitter:amplify",
+             "--no-playlist", "--no-warnings", "-f", "mp4/best", "--max-filesize", "300M",
+             "--match-filter", f"duration <=? {int(cfg['x_max_video_s'])}",
+             "-o", str(target), "--", url], timeout=300)
+    except StepError as e:
+        if "No video could be found" not in str(e):
+            log(f"yt-dlp found no usable video: {str(e)[:200]}")
+        return None
+    return probe_duration(str(target)) if target.exists() else None
+
+
+def understand_x(url: str, rid: str, wd: Path, cfg: dict) -> dict:
+    """An X post: post.md, photos and video frames in frames/, speech in transcript.txt."""
+    shutil.rmtree(wd / "frames", ignore_errors=True)
+    for old in wd.glob("video_*"):
+        old.unlink()
+    log("reading X post")
+    try:
+        post = x_post.fetch(url, wd, cfg["x_api"], int(cfg["x_max_video_s"]))
+    except x_post.XError as e:
+        if e.status == 429:
+            raise RateLimited(str(e)) from e
+        raise StepError(str(e)) from e
+
+    videos = post["videos"]
+    if not post["has_media"]:
+        seconds = ytdlp_x_video(url, wd, cfg)
+        if seconds is not None:
+            videos = [*videos, ("video_1.mp4", seconds)]
+            with open(wd / "post.md", "a") as f:
+                f.write("\nVideo of the shared post: see transcript.txt and frames/v1_*.jpg\n")
+
+    speech = []
+    for n, (name, seconds) in enumerate(videos, 1):
+        video = {"video": name, "duration": seconds}
+        text = transcribe(wd, video, cfg)
+        speech.append(f"## Video {n}\n{text}\n")
+        keyframes(wd, video, cfg, prefix=f"v{n}")
+    (wd / "transcript.txt").write_text("\n".join(speech))
+
+    meta = {"url": url, "id": rid, "source": "x", "author": post["author"],
+            "title": post["title"], "posts": post["posts"],
+            "duration": sum(s for _, s in videos)}
+    (wd / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+    frames = len(list((wd / "frames").glob("*")))
+    log(f"material ready: {post['posts']} posts, {post['photos']} photos, "
+        f"{len(videos)} videos, {frames} images")
+    return meta
 
 
 def understand(url: str, rid: str, wd: Path, cfg: dict) -> dict:
     wd.mkdir(parents=True, exist_ok=True)
+    if x_post.post_id(url):
+        return understand_x(url, rid, wd, cfg)
+    shutil.rmtree(wd / "frames", ignore_errors=True)
     meta = fetch(url, rid, wd, cfg)
     transcript = transcribe(wd, meta, cfg)
     nframes = keyframes(wd, meta, cfg)
@@ -455,10 +532,14 @@ def ensure_library(cfg: dict) -> Path:
 
 
 def already_ingested(url: str, rid: str) -> str | None:
-    """Return the file that already cites this reel, if any."""
-    terms = [re.escape(url.split("?")[0].rstrip("/"))]
-    if _IG_RE.search(url):
-        terms.append(r"/(?:reels?|p|tv)/" + re.escape(rid) + r"(?![A-Za-z0-9_-])")
+    """Return the file that already cites this reel or post, if any."""
+    pid = x_post.post_id(url)
+    if pid:  # x.com and twitter.com, any user spelling
+        terms = [rf"(?:x|twitter)\.com/(?:i/web|[A-Za-z0-9_]+)/status(?:es)?/{pid}(?!\d)"]
+    else:
+        terms = [re.escape(url.split("?")[0].rstrip("/"))]
+        if _IG_RE.search(url):
+            terms.append(r"/(?:reels?|p|tv)/" + re.escape(rid) + r"(?![A-Za-z0-9_-])")
     needle = re.compile("|".join(terms))
     for sub in ("skills", "inbox"):
         if not (REPO / sub).is_dir():
@@ -479,6 +560,7 @@ class Outcome:
 
 
 def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
+    url = x_post.canonical_url(url)  # drops X share tracking before it reaches notes
     rid = reel_id(url)
     wd = Path(args.from_dir).resolve() if args.from_dir else cfg["cache_dir"] / "work" / rid
     base = cfg["base_branch"]
@@ -605,7 +687,7 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="reel2skill", description=__doc__.split("\n")[0])
-    ap.add_argument("url", help="Instagram reel URL (any yt-dlp supported URL works)")
+    ap.add_argument("url", help="Instagram reel or X post URL (other yt-dlp supported URLs work too)")
     ap.add_argument("--dry-run", action="store_true",
                     help="fetch + transcribe + frames only; no Claude, no git")
     ap.add_argument("--no-pr", action="store_true",

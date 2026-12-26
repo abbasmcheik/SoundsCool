@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""drain_queue: process reels queued as GitHub issues.
+"""drain_queue: process reels and X posts queued as GitHub issues.
 
-Capture (iPhone Shortcut) creates an issue titled with the reel URL and the
+Capture (iPhone Shortcut) creates an issue titled with the reel or post URL and the
 label `pending`; an optional note in the issue body tells Claude how to file it.
 This script, run on the laptop (launchd or by hand), picks up
 open `pending` issues, runs reel2skill on each, then reports back on the issue:
@@ -84,18 +84,18 @@ def gh(*args: str, input: str | None = None) -> str:
 
 
 def extract_url(title: str, body: str) -> str | None:
-    """First http(s) URL in title/body whose host is an allowed Instagram host."""
+    """First http(s) URL in title/body that is an Instagram link or an X post."""
     for text in (title or "", body or ""):
         for m in re.finditer(r"https?://[^\s<>\"')\]]+", text):
             url = m.group(0).rstrip(".,;:!?")
             host = (urlparse(url).hostname or "").lower()
-            if host in ALLOWED_HOSTS:
+            if host in ALLOWED_HOSTS or r.x_post.post_id(url):
                 return url
     return None
 
 
 def extract_note(body: str, url: str) -> str:
-    """The owner's instructions: the issue body without the reel URL."""
+    """The owner's instructions: the issue body without the shared URL."""
     return re.sub(re.escape(url) + r"(?![^\s])", "", body or "").strip()
 
 
@@ -149,7 +149,7 @@ def handle(slug: str, issue: dict, cfg: dict) -> str:
     num = issue["number"]
     url = extract_url(issue["title"], issue.get("body", ""))
     if not url:
-        comment(slug, num, "No supported Instagram URL found in the title or body, "
+        comment(slug, num, "No supported Instagram or X post URL found in the title or body, "
                            "so I can't process this. Fix the title and re-add `pending`.",
                 FAIL_MARK)
         relabel(slug, num, "failed")

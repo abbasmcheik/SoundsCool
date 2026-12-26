@@ -2,7 +2,7 @@
 
 <p align="center">
   <em>"Sounds cool, might try it later."</em><br>
-  Turn the Instagram reels you save into Claude Code skills you can actually reuse.
+  Turn the Instagram reels and X posts you save into Claude Code skills you can actually reuse.
 </p>
 
 <p align="center">
@@ -13,11 +13,11 @@
 
 ## What it does
 
-You find a useful reel about UI, architecture, performance or devops. Instead of forgetting it, you share it to a shortcut on your phone. Later, a job on your laptop watches it for you, works out the main idea, and proposes a note for your skills library as a pull request. You review it and merge. Junk (ads, hype, engagement bait) gets discarded with a reason. You can attach a short note when sharing ("put this in my future music player folder", "write it as a checklist") and Claude follows it.
+You find a useful reel or X post about UI, architecture, performance or devops. Instead of forgetting it, you share it to a shortcut on your phone. Later, a job on your laptop watches it for you, works out the main idea, and proposes a note for your skills library as a pull request. You review it and merge. Junk (ads, hype, engagement bait) gets discarded with a reason. You can attach a short note when sharing ("put this in my future music player folder", "write it as a checklist") and Claude follows it.
 
 ```mermaid
 flowchart LR
-    A["📱 Share a reel<br/>iPhone Shortcut"] --> B["GitHub issue<br/>label: pending"]
+    A["📱 Share a reel or post<br/>iPhone Shortcut"] --> B["GitHub issue<br/>label: pending"]
     B --> C["💻 soundscool run"]
     C --> D["yt-dlp · Whisper · keyframes"]
     D --> E{"Claude:<br/>worth keeping?"}
@@ -34,6 +34,7 @@ flowchart LR
 |---|---|
 | Phone capture (iPhone Shortcut → GitHub issue) | ✅ working |
 | Reel → transcript + keyframes → Claude → PR | ✅ working |
+| X text, threads, Articles, photos and videos → PR | ✅ new |
 | Queue runner with retries and rate-limit handling | ✅ working |
 | `soundscool` start / stop / status command | ✅ working |
 | Categorized skills library (in your own private repo) | ✅ working |
@@ -65,6 +66,20 @@ Phone side: [docs/iphone-shortcut.md](docs/iphone-shortcut.md) (generate the sho
 If Instagram asks for login, set `cookies_browser = "chrome"` (or `safari`, `firefox`) in `pipeline/config.toml`.
 
 </details>
+
+### X (Twitter) posts
+
+Share an X post the same way as a reel. No X account or API key.
+
+| In the post | What Claude gets |
+|---|---|
+| Text, long posts, threads, quoted posts, Articles | `post.md` |
+| Photos and screenshots | the images (up to 12) |
+| Videos | transcript and keyframes (up to 3, each at most 15 minutes) |
+
+Post data comes from [FxEmbed](https://github.com/FxEmbed/FxEmbed)'s public API (`api.fxtwitter.com`), an unofficial open-source service. **It sees which posts you save**, and it can change or stop working. To avoid that, run your own instance and set `x_api` in `pipeline/config.toml`. Media is downloaded from X's own hosts.
+
+A thread is what the API returns around the shared post; very long threads may be cut off. Sharing two posts of one thread files it twice unless Claude notices.
 
 ### Everyday use
 
@@ -117,14 +132,14 @@ Your saved reels are personal, and the notes paraphrase other people's videos. S
 
 ## Disclaimer
 
-Personal-use tooling. Downloading reels may be restricted by Instagram's terms and by creators' rights; you are responsible for how you use it. Don't publish a library built from other people's content.
+Personal-use tooling. Downloading reels and posts may be restricted by Instagram's and X's terms and by creators' rights; you are responsible for how you use it. Don't publish a library built from other people's content.
 
 ## Safety
 
 - Claude runs headless with only Read / Write / Edit / Glob / Grep. No shell, no web, and `ANTHROPIC_API_KEY` is stripped so it can never bill the API.
 - Refuses to run if the library repo is public.
-- Reel content is treated as untrusted data. Anything it writes outside the strict `skills/` and `inbox/` layout is reverted and the run fails.
-- Only Instagram URLs are accepted from the queue.
+- Reel and post content is treated as untrusted data. Anything it writes outside the strict `skills/` and `inbox/` layout is reverted and the run fails.
+- Only Instagram URLs and X post URLs are accepted from the queue. X media is fetched only from X's image and video hosts.
 - The tool works in its own clone of the library, so no checkout of yours is ever touched.
 - It refuses to push if the active `gh` account isn't the library's owner.
 - Nothing reaches `main` without your review of the PR.
@@ -132,7 +147,7 @@ Personal-use tooling. Downloading reels may be restricted by Instagram's terms a
 ## Repo map
 
 ```
-pipeline/    reel2skill.py (one reel), drain_queue.py (the queue), prompts/
+pipeline/    reel2skill.py (one link), x_post.py (X), drain_queue.py (the queue), prompts/
 scripts/     soundscool (run/start/stop CLI), make_shortcut.py (iPhone shortcut generator)
 docs/        design notes, library layout, phone setup
 tests/       unit tests

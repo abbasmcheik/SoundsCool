@@ -168,6 +168,19 @@ class LibrarySafety(unittest.TestCase):
             r.REPO = old
 
 
+class FrameTimes(unittest.TestCase):
+    def test_scales_with_length_and_covers_the_whole_video(self):
+        for duration, total in ((5, 6), (30, 10), (63, 20), (900, 20)):
+            times = r.frame_times(duration, 20)
+            self.assertEqual(len(times) + 1, total, duration)  # + the last frame
+            self.assertEqual(times, sorted(times))
+            self.assertTrue(0 < times[0] and times[-1] < duration)
+
+    def test_respects_a_small_limit(self):
+        self.assertEqual(len(r.frame_times(63, 3)), 2)
+        self.assertEqual(r.frame_times(63, 1), [])
+
+
 class Prompt(unittest.TestCase):
     def test_note_is_inserted_and_not_expanded(self):
         p = r.build_prompt("https://x/1", "ID1", Path("/tmp/w"), "use {{URL}} literally")

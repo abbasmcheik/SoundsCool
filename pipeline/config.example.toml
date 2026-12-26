@@ -8,7 +8,9 @@ library_repo = "your-github-user/your-private-library"
 # cache_dir = "~/.cache/soundscool"
 # whisper_model = "~/.cache/soundscool/models/ggml-small.bin"
 # cookies_browser = "chrome"   # use if Instagram asks for login: chrome, safari, firefox...
-# max_frames = 6
+# max_frames = 20                  # images per video; more costs more Claude quota
 # claude_model = ""            # empty = Claude Code default
 # claude_timeout_s = 900
+# x_api = "https://api.fxtwitter.com"  # who reads X posts; point at your own FxEmbed to self-host
+# x_max_video_s = 900               # longer X videos are skipped
 # base_branch = "main"

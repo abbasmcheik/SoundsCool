@@ -55,6 +55,8 @@ If something is wrong (bad token, no network) step 3 finds no `number` and the n
 
 ## 3. Use it
 
+X: open the post > Share > **Share via...** > **Save Reel** (same shortcut, nothing to reinstall).
+
 Instagram > open the reel > paper-plane Share > **Share to...** (the iOS share sheet; wording varies by version) > **Save Reel** > type a note or leave it empty > **Done**.
 
 You should see the notification within a second or two. The issue appears in your library repo's Issues tab and the laptop job handles it next time it runs.
