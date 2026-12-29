@@ -176,6 +176,8 @@ tests/       unit tests
 python3 -I -m unittest discover -s tests -v
 ```
 
+The integration tests run the real commands against a throwaway library (real `git`), with stand-ins for `gh`, `claude`, `yt-dlp`, `ffmpeg`, `whisper-cli` and `launchctl`: no network, no quota, and your own config and queue are never touched. GitHub Actions runs everything on each pull request. They do not prove the real tools still behave the same; for that, run `python3 pipeline/reel2skill.py --dry-run <link>`.
+
 ---
 
 <p align="center"><sub>Built for the reels you'll definitely get to eventually.</sub></p>
