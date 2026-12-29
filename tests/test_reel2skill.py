@@ -1,3 +1,4 @@
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -97,6 +98,31 @@ class Library(unittest.TestCase):
             (d / "SKILL.md").write_text("---\nname: x\n---\n")
             with self.assertRaisesRegex(r.StepError, "missing description"):
                 r.validate_library(Path(t))
+
+
+class Description(unittest.TestCase):
+    def fix(self, value):
+        out = r.yaml_safe_description(f"---\nname: x\ndescription: {value}\n---\n# x: y\n")
+        self.assertTrue(out.startswith("---\nname: x\ndescription: "))
+        self.assertTrue(out.endswith("\n---\n# x: y\n"))
+        return out.split("\n")[2][len("description: "):]
+
+    def test_safe_values_are_untouched(self):
+        for value in ("Use when caching", "Use for http://a.b and C# code",
+                      '"already: quoted"', "'it''s: quoted'", ">"):
+            self.assertEqual(self.fix(value), value)
+
+    def test_unsafe_values_are_quoted(self):
+        for value in ("Use for forms: labels", "ends with:", "a #comment", "[x] items",
+                      'says "hi": twice'):
+            self.assertEqual(json.loads(self.fix(value)), value)
+
+    def test_words_appended_after_the_quote_are_kept(self):
+        self.assertEqual(json.loads(self.fix('"Use when a. " Also use when b.')),
+                         "Use when a.  Also use when b.")
+
+    def test_unterminated_quote(self):
+        self.assertEqual(json.loads(self.fix('"Use when a: b')), "Use when a: b")
 
 
 class Json(unittest.TestCase):

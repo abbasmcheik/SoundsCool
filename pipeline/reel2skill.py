@@ -250,6 +250,39 @@ def parse_frontmatter(text: str) -> dict:
     return out
 
 
+def yaml_safe_description(text: str) -> str:
+    """Quote a SKILL.md description that strict YAML would reject, such as one
+    with ': ' in it. parse_frontmatter is lenient, so nothing else would notice."""
+    m = re.match(r"\A---\n.*?\n---\n", text, re.S)
+    line = m and re.search(r"(?m)^description:[ \t]+(.*?)[ \t]*$", m.group(0))
+    if not line:
+        return text
+    value = line.group(1)
+    if not value or value[0] in "|>" or re.fullmatch(r"'(?:[^']|'')*'", value):
+        return text
+    if value.startswith('"'):
+        try:
+            quoted, end = json.JSONDecoder().raw_decode(value)
+        except ValueError:
+            value = value[1:]
+        else:
+            if end == len(value):
+                return text
+            value = quoted + value[end:]  # words appended after the closing quote
+    elif not (re.search(r":(\s|$)|\s#", value) or value[0] in "-?:,[]{}#&*!%@`'"):
+        return text
+    fixed = json.dumps(value, ensure_ascii=False)  # a JSON string is valid YAML
+    return text[:line.start(1)] + fixed + text[line.end(1):]
+
+
+def repair_descriptions(files) -> None:
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        fixed = yaml_safe_description(text)
+        if fixed != text:
+            f.write_text(fixed, encoding="utf-8")
+
+
 def list_skills(root: Path) -> dict[str, Path]:
     """'<category>/<skill>' -> SKILL.md path."""
     return {f"{f.parent.parent.name}/{f.parent.name}": f
@@ -791,6 +824,9 @@ def process(url: str, args: argparse.Namespace, cfg: dict) -> Outcome:
             return out
 
         try:
+            # only what this run changed, so the PR stays about this post
+            repair_descriptions(REPO / p for p in changed
+                                if Path(p).name == "SKILL.md" and (REPO / p).is_file())
             validate_library(REPO)
         except StepError:
             git("checkout", "--", ".", check=False)

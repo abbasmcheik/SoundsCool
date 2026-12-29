@@ -80,7 +80,7 @@ Many reels teach no technique. They warn about something: a CVE or other vulnera
    - Where it states opinions as facts, say so in the note. Use your own knowledge to flag claims that are dubious.
 4. See what exists: list `skills/*/*/SKILL.md` and read each `description`; list `inbox/`.
 5. Choose exactly one action:
-   - `append`: it fits an existing skill. Add ONLY a new file `skills/<category>/<skill>/references/<topic>.md`. Do NOT edit that skill's `SKILL.md` (it has no per-file index, and editing it causes merge conflicts between pull requests). The one exception: if the skill's trigger situations genuinely widened, extend its `description` by APPENDING new trigger phrases. Never remove or reword existing text.
+   - `append`: it fits an existing skill. Add ONLY a new file `skills/<category>/<skill>/references/<topic>.md`. Do NOT edit that skill's `SKILL.md` (it has no per-file index, and editing it causes merge conflicts between pull requests). The one exception: if the skill's trigger situations genuinely widened, extend its `description` by APPENDING new trigger phrases. Never remove or reword existing text. If the description is in quotes, add inside them.
    - `create`: a distinct new sub-domain. Create `skills/<category>/<new-skill>/SKILL.md` plus one reference file.
    - `inbox`: worth keeping but unsure where it belongs or confidence is low. Write `inbox/<id>-<slug>.md`.
    - `discard`: not worth keeping. Write no files.
@@ -92,7 +92,7 @@ Many reels teach no technique. They warn about something: a CVE or other vulnera
 ```
 ---
 name: <kebab-case, equals the folder name>
-description: <one or two sentences: what the skill covers and WHEN Claude should use it. Be specific about trigger situations, e.g. "Use when choosing border radius, corner smoothing or spacing scales for buttons and cards." Avoid vague wording.>
+description: <one or two sentences: what the skill covers and WHEN Claude should use it. Be specific about trigger situations, e.g. "Use when choosing border radius, corner smoothing or spacing scales for buttons and cards." Avoid vague wording. No colon followed by a space and no space followed by #, both break the frontmatter.>
 ---
 
 # <Title>
@@ -145,9 +145,21 @@ Warning file (`references/warning-<topic>.md`), same header lines, then:
 ## Do instead
 <the safe alternative or fix>
 
+## When to apply
+<concrete situations>
+
 ## Caveats
 <what is unverified, dubious or possibly outdated>
 ```
+
+Keep notes free of clutter. A note is for a developer who needs to act, not a recap of the post:
+
+- Say each thing once. "Watch out for" summarizes and does not repeat the checklist. Put a detail with the item it belongs to.
+- Leave out remarks about hooks, clickbait or "comment for the link", the post's own item numbers, and how you recovered the text. Mention a promoted product or link only if a reader might install or follow it.
+- Say in one Caveats line what you added from your own knowledge, instead of tagging each item.
+- Omit a section that has nothing to add. "When to apply" always stays.
+- If another note in the library already covers a rule, point to it by file name. Never state the same rule differently.
+- Do not put "Watch out:" in the note's heading (only in the result `title`).
 
 Rules: be concise, write in your own words (do not paste the transcript), keep each reference under about 60 lines, `<topic>` and `<slug>` are short, descriptive kebab-case (the file name is how a skill finds the note, so make it say what the note is about).
 

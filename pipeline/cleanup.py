@@ -48,6 +48,7 @@ def delete_listed(root: Path, paths) -> None:
 
 
 def check_library(root: Path, cited_before: set[str]) -> None:
+    r.repair_descriptions(r.list_skills(root).values())
     r.validate_library(root)
     for refs in (root / "skills").glob("*/*/references"):
         if any(refs.glob("*.md")) and not (refs.parent / "SKILL.md").exists():
