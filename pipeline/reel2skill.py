@@ -127,7 +127,9 @@ def log(msg: str) -> None:
 def run(cmd: list[str], *, cwd: Path | None = None, env: dict | None = None,
         input: str | None = None, timeout: int | None = None) -> str:
     try:
+        # errors="replace": whisper-cli can cut a multi-byte character in two
         p = subprocess.run(cmd, cwd=cwd, env=env, input=input, text=True,
+                           encoding="utf-8", errors="replace",
                            capture_output=True, timeout=timeout)
     except FileNotFoundError:
         raise StepError(f"missing tool: {cmd[0]}")
@@ -370,8 +372,8 @@ def transcribe(wd: Path, meta: dict, cfg: dict) -> str:
     run(["whisper-cli", "-m", str(cfg["whisper_model"]), "-f", str(wav),
          "-l", "auto", "-nt", "-otxt", "-of", str(wd / "transcript")],
         timeout=600)
-    text = out.read_text().strip() if out.exists() else ""
-    out.write_text(text)
+    text = out.read_text(encoding="utf-8", errors="replace").strip() if out.exists() else ""
+    out.write_text(text, encoding="utf-8")
     wav.unlink(missing_ok=True)
     return text
 

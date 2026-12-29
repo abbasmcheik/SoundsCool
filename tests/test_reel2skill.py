@@ -1,7 +1,9 @@
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline"))
 import reel2skill as r  # noqa: E402
@@ -192,6 +194,35 @@ class LibrarySafety(unittest.TestCase):
                                  "inbox/n.md")
         finally:
             r.REPO = old
+
+
+class SplitCharacters(unittest.TestCase):
+    """whisper-cli can cut a multi-byte character in two, leaving invalid UTF-8."""
+
+    # The Devanagari letter U+0924 is three bytes; a line break lands after the second.
+    SPLIT = b"\xe0\xa4\n\xa4 ok"
+
+    def test_run_replaces_invalid_bytes_in_output(self):
+        out = r.run([sys.executable, "-c",
+                     f"import sys; sys.stdout.buffer.write({self.SPLIT!r})"])
+        self.assertIn("\ufffd", out)
+        self.assertTrue(out.endswith(" ok"))
+
+    def test_transcribe_survives_an_invalid_transcript_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wd = Path(tmp)
+
+            def fake_run(cmd, **kwargs):
+                if cmd[0] == "whisper-cli":
+                    (wd / "transcript.txt").write_bytes(self.SPLIT)
+                return ""
+
+            with mock.patch.object(r, "run", fake_run):
+                text = r.transcribe(wd, {"video": "video.mp4"}, {"whisper_model": wd})
+            self.assertIn("\ufffd", text)
+            self.assertTrue(text.endswith(" ok"))
+            # what is saved for Claude to read must be valid UTF-8
+            self.assertEqual((wd / "transcript.txt").read_bytes().decode("utf-8"), text)
 
 
 class FrameTimes(unittest.TestCase):
